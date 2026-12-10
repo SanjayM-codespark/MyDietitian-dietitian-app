@@ -1,0 +1,25 @@
+{
+  "migIndex": 1,
+  "data": [
+    {
+      "path": "src/assets/fonts/Montserrat-Bold.ttf",
+      "sha1": "6c1470a6fa9255a17aa509dedb47284f9d739177"
+    },
+    {
+      "path": "src/assets/fonts/Montserrat-ExtraBold.ttf",
+      "sha1": "f1c561fdf721c3417d6a7b75b7757ea45e289a55"
+    },
+    {
+      "path": "src/assets/fonts/Montserrat-Medium.ttf",
+      "sha1": "113672d5261d8555ec48e5a822f6a61725c352ab"
+    },
+    {
+      "path": "src/assets/fonts/Montserrat-Regular.ttf",
+      "sha1": "9d094bb863d697fe40b271a58ad4392902df26f5"
+    },
+    {
+      "path": "src/assets/fonts/Montserrat-SemiBold.ttf",
+      "sha1": "55c2e5c520900680644ea63a06f60d5c4f67e0d8"
+    }
+  ]
+}
