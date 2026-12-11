@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Appointment, formatWhen, getPatient } from '../data/practice';
+import { Appointment, formatWhen } from '../data/practice';
 import { colors, fonts } from '../theme';
 import Card from './Card';
 import Icon from './Icon';
@@ -17,7 +17,7 @@ type Props = {
 
 /** One appointment on the Appointments screen (all three tabs). */
 export default function AppointmentCard({ appointment: a, onPress, onAccept, onJoin, onReschedule, onCancel }: Props) {
-  const p = getPatient(a.patientId);
+  const p = a.patient;
   const active = a.status === 'pending' || a.status === 'upcoming';
 
   return (

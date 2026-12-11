@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { formatShortDate, Payout } from '../data/practice';
+import { formatRM, formatShortDate, Payout } from '../data/practice';
 import { colors, fonts } from '../theme';
 import Icon from './Icon';
 
@@ -18,8 +18,10 @@ export default function PayoutRow({ payout, last }: { payout: Payout; last?: boo
         <Icon name="calendar" size={18} strokeWidth={1.8} color={colors.text} />
       </View>
       <View style={styles.flex}>
-        <Text style={styles.amount}>RM {payout.amount}</Text>
-        <Text style={styles.date}>Consultation : {formatShortDate(payout.consultationDate)}</Text>
+        <Text style={styles.amount}>{formatRM(payout.amount)}</Text>
+        <Text style={styles.date} numberOfLines={1}>
+          {payout.patientName} · {formatShortDate(payout.consultationDate)}
+        </Text>
       </View>
       <View style={[styles.badge, { backgroundColor: s.bg }]}>
         <Text style={[styles.badgeText, { color: s.fg }]}>{s.label}</Text>

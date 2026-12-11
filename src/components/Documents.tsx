@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
 import { SharedFile } from '../data/practice';
@@ -25,10 +25,21 @@ export function FileIcon({ type }: { type: string | null }) {
   );
 }
 
-/** An attached file with a remove (×) button. */
+/** Opens a file: server files carry a signed download link (valid ~1 hour), local ones open from the device. */
+export const openFile = (file: { uri: string; name: string }) =>
+  Linking.openURL(file.uri).catch(() =>
+    appAlert('Could not open the file', `${file.name} can’t be opened on this device.`, undefined, { tone: 'warning' }),
+  );
+
+/** An attached file — tap to open, × to remove. */
 export function FileRow({ file, onRemove }: { file: SharedFile; onRemove: () => void }) {
   return (
-    <View style={styles.file}>
+    <Pressable
+      style={styles.file}
+      onPress={() => file.uri && openFile(file)}
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${file.name}`}
+    >
       <FileIcon type={file.type} />
       <View style={styles.flex}>
         <Text style={styles.fileName} numberOfLines={1}>
@@ -39,7 +50,7 @@ export function FileRow({ file, onRemove }: { file: SharedFile; onRemove: () => 
       <Pressable onPress={onRemove} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${file.name}`}>
         <Icon name="close" size={20} strokeWidth={2.2} color={colors.text} />
       </Pressable>
-    </View>
+    </Pressable>
   );
 }
 

@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
+import { CompositeScreenProps, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Stop, Text as SvgText } from 'react-native-svg';
+import { errorMessage, isApiError } from '../api/client';
 import Card from '../components/Card';
 import Icon from '../components/Icon';
 import PayoutRow from '../components/PayoutRow';
@@ -21,7 +22,6 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
-const TOTAL_THIS_MONTH = 2840; // TODO: from the API
 const PREVIEW = 3;
 
 /** Gold "RM" coin for the earnings card. */
@@ -56,20 +56,53 @@ function Coin({ size }: { size: number }) {
 
 export default function EarningsScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
-  const { payouts, pendingAmount, requestWithdrawal } = usePractice();
+  const { earnings, payouts, pendingAmount, requestWithdrawal, refreshEarnings } = usePractice();
+  const [withdrawing, setWithdrawing] = useState(false);
 
+  useFocusEffect(
+    useCallback(() => {
+      refreshEarnings().catch(() => {});
+    }, [refreshEarnings]),
+  );
+
+  const bank = earnings?.bank;
   const withdraw = () =>
-    appAlert('Request withdrawal?', `${formatRM(pendingAmount)} will be sent to your registered bank account.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Request',
-        onPress: () => {
-          // TODO: API
-          requestWithdrawal();
-          appAlert('Withdrawal requested', 'You’ll be notified once the payout is processed.', undefined, { tone: 'success' });
+    appAlert(
+      'Request withdrawal?',
+      bank
+        ? `${formatRM(pendingAmount)} will be sent to ${bank.bank_name} ••••${bank.account_last4}.`
+        : `${formatRM(pendingAmount)} will be sent to your registered bank account.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Request',
+          onPress: async () => {
+            setWithdrawing(true);
+            try {
+              const message = await requestWithdrawal();
+              appAlert('Withdrawal requested', message, undefined, { tone: 'success' });
+            } catch (e) {
+              // e.g. "Add your bank account (Profile → Bank details) before withdrawing."
+              const noBank = isApiError(e) && !!e.field('bank');
+              appAlert(
+                'Could not request withdrawal',
+                errorMessage(e),
+                noBank
+                  ? [
+                      { text: 'Later', style: 'cancel' },
+                      { text: 'Add Bank Account', onPress: () => navigation.navigate('BankDetails') },
+                    ]
+                  : undefined,
+                { tone: 'warning' },
+              );
+            } finally {
+              setWithdrawing(false);
+            }
+          },
         },
-      },
-    ], { icon: 'wallet' });
+      ],
+      { icon: 'wallet' },
+    );
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -87,7 +120,7 @@ export default function EarningsScreen({ navigation }: Props) {
             </View>
             <Text style={styles.totalLabel}>Total Earnings</Text>
           </View>
-          <Text style={styles.totalValue}>{formatRM(TOTAL_THIS_MONTH)}</Text>
+          <Text style={styles.totalValue}>{earnings ? formatRM(earnings.this_month) : '–'}</Text>
           <View style={styles.monthPill}>
             <Text style={styles.monthText}>This Month</Text>
           </View>
@@ -109,11 +142,15 @@ export default function EarningsScreen({ navigation }: Props) {
             </View>
           </View>
           <View style={styles.pendingBottom}>
-            <Text style={styles.pendingAmount}>RM {pendingAmount}</Text>
+            <Text style={styles.pendingAmount}>{formatRM(pendingAmount)}</Text>
             <Pressable
               onPress={withdraw}
-              disabled={pendingAmount === 0}
-              style={({ pressed }) => [styles.withdraw, pendingAmount === 0 && styles.disabled, pressed && styles.pressed]}
+              disabled={pendingAmount === 0 || withdrawing}
+              style={({ pressed }) => [
+                styles.withdraw,
+                (pendingAmount === 0 || withdrawing) && styles.disabled,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
             >
               <Icon name="wallet" size={20} strokeWidth={1.8} color={colors.white} />
@@ -121,6 +158,50 @@ export default function EarningsScreen({ navigation }: Props) {
             </Pressable>
           </View>
         </View>
+
+        {/* the rest of GET /earnings: where money is in the payout pipeline, and the bank on file */}
+        {earnings && (
+          <View style={styles.summary}>
+            {[
+              { label: 'Total Earned', value: formatRM(earnings.total_earned) },
+              { label: 'Requested', value: formatRM(earnings.requested_amount) },
+              { label: 'Paid Out', value: formatRM(earnings.paid_amount) },
+            ].map(x => (
+              <View key={x.label} style={styles.summaryItem}>
+                <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+                  {x.value}
+                </Text>
+                <Text style={styles.summaryLabel}>{x.label}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        <Pressable
+          onPress={() => navigation.navigate('BankDetails')}
+          style={({ pressed }) => [styles.bank, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Icon name="wallet" size={20} strokeWidth={1.8} color={colors.text} />
+          <Text style={styles.bankText} numberOfLines={1}>
+            {bank ? `${bank.bank_name} ••••${bank.account_last4}` : 'Add a bank account for withdrawals'}
+          </Text>
+          <Text style={styles.bankLink}>{bank ? 'Change' : 'Add'}</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => navigation.navigate('Withdrawals')}
+          style={({ pressed }) => [styles.bank, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Icon name="coins" size={20} strokeWidth={1.8} color={colors.text} />
+          <Text style={styles.bankText}>Withdrawal Requests</Text>
+          <Icon name="chevronRight" size={18} strokeWidth={2.2} color={colors.text} />
+        </Pressable>
+        {earnings && (
+          <Text style={styles.consultCount}>
+            {earnings.consultations_this_month} consultation{earnings.consultations_this_month === 1 ? '' : 's'} this
+            month
+          </Text>
+        )}
 
         <View style={styles.sectionRow}>
           <Text style={styles.section}>Payout History</Text>
@@ -143,6 +224,28 @@ export default function EarningsScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  summary: {
+    flexDirection: 'row',
+    marginTop: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+  },
+  summaryItem: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
+  summaryValue: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
+  summaryLabel: { marginTop: 3, fontFamily: fonts.medium, fontSize: 11, color: colors.textSoft },
+  bank: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+  },
+  bankText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 13.5, color: colors.text },
+  bankLink: { fontFamily: fonts.bold, fontSize: 13, color: colors.primary },
+  consultCount: { marginTop: 10, fontFamily: fonts.medium, fontSize: 12, color: colors.textMuted, textAlign: 'center' },
   root: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   pressed: { opacity: 0.85 },

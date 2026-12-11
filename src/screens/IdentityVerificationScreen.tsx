@@ -2,9 +2,13 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { errorMessage, isApiError } from '../api/client';
+import { ApiUser, deleteDocument, uploadDocument } from '../api/dietitian';
+import { openFile } from '../components/Documents';
 import Icon from '../components/Icon';
 import PrimaryButton from '../components/PrimaryButton';
-import { DocKey, UploadedDoc, useRegistration } from '../context/RegistrationContext';
+import { DocKey, useRegistration } from '../context/RegistrationContext';
+import { useSession } from '../context/SessionContext';
 import { ScreenProps } from '../navigation/types';
 import { colors, fonts, spacing } from '../theme';
 import { appAlert } from '../components/AppAlert';
@@ -25,8 +29,19 @@ const formatSize = (bytes: number) =>
 
 export default function IdentityVerificationScreen({ navigation }: ScreenProps<'IdentityVerification'>) {
   const { registration, setDocument } = useRegistration();
+  const { setUser } = useSession();
   const [busy, setBusy] = useState<DocKey | null>(null);
   const docs = registration.documents;
+
+  // the server's copy of a document → the form
+  const applyUser = (key: DocKey, user: ApiUser) => {
+    setUser(user);
+    const d = user.documents[key];
+    setDocument(
+      key,
+      d ? { id: d.id, status: d.status, uri: d.download_url ?? '', name: d.name, size: d.size, type: d.type } : undefined,
+    );
+  };
 
   const upload = async (key: DocKey) => {
     try {
@@ -37,16 +52,17 @@ export default function IdentityVerificationScreen({ navigation }: ScreenProps<'
         appAlert('File too large', `Please choose a file under ${MAX_MB} MB.`, undefined, { tone: 'warning' });
         return;
       }
-      const doc: UploadedDoc = {
+      // POST /me/documents (replaces any earlier upload of the same type)
+      const { user } = await uploadDocument(key, {
         uri: file.uri,
         name: file.name ?? 'Document',
-        size,
-        type: file.type ?? null,
-      };
-      // TODO: upload to the API; for now the file stays on the device until sign-up is submitted
-      setDocument(key, doc);
+        type: file.type ?? 'application/octet-stream',
+      });
+      applyUser(key, user);
     } catch (e) {
-      if (!(isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED)) {
+      if (isApiError(e)) {
+        appAlert('Could not upload the file', e.field('file') ?? e.message, undefined, { tone: 'warning' });
+      } else if (!(isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED)) {
         appAlert('Could not open the file', 'Please try again with a PDF, JPG or PNG file.', undefined, { tone: 'warning' });
       }
     } finally {
@@ -54,13 +70,26 @@ export default function IdentityVerificationScreen({ navigation }: ScreenProps<'
     }
   };
 
-  const complete = DOCS.every(d => !!docs[d.key]);
+  const remove = async (key: DocKey) => {
+    try {
+      setBusy(key);
+      const { user } = await deleteDocument(key);
+      applyUser(key, user);
+    } catch (e) {
+      // e.g. "Your documents are under review."
+      appAlert('Could not remove the file', errorMessage(e), undefined, { tone: 'warning' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const complete = DOCS.every(d => !!docs[d.key]?.id);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.flex}>
         <Pressable
-          onPress={() => navigation.goBack()}
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Onboarding'))}
           hitSlop={12}
           style={styles.back}
           accessibilityRole="button"
@@ -110,12 +139,18 @@ export default function IdentityVerificationScreen({ navigation }: ScreenProps<'
                     <View style={styles.fileCheck}>
                       <Icon name="check" size={11} strokeWidth={3} color={colors.white} />
                     </View>
-                    <Text style={styles.fileName} numberOfLines={1}>
+                    <Text
+                      style={styles.fileName}
+                      numberOfLines={1}
+                      onPress={() => doc.uri && openFile(doc)}
+                      accessibilityRole="link"
+                    >
                       {doc.name}
                     </Text>
                     <Text style={styles.fileSize}>{formatSize(doc.size)}</Text>
                     <Pressable
-                      onPress={() => setDocument(d.key, undefined)}
+                      onPress={() => remove(d.key)}
+                      disabled={!!busy}
                       hitSlop={10}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${doc.name}`}

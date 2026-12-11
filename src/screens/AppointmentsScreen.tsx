@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, StatusBar, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, RefreshControl, StatusBar, StyleSheet, Text, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
+import { CompositeScreenProps, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppointmentCard from '../components/AppointmentCard';
@@ -42,7 +42,20 @@ const EMPTY: Record<Tab, string> = {
 
 export default function AppointmentsScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
-  const { appointments } = usePractice();
+  const { appointments, refresh } = usePractice();
+  const [pulling, setPulling] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      refresh().catch(() => {});
+    }, [refresh]),
+  );
+
+  const onPull = async () => {
+    setPulling(true);
+    await refresh().catch(() => {});
+    setPulling(false);
+  };
   const actions = useAppointmentActions();
   const [tab, setTab] = useState<Tab>(route.params?.tab ?? 'upcoming');
 
@@ -74,6 +87,7 @@ export default function AppointmentsScreen({ navigation, route }: Props) {
       <FlatList
         data={items}
         keyExtractor={a => a.id}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={colors.primary} />}
         contentContainerStyle={[
           styles.list,
           { paddingBottom: insets.bottom + TAB_BAR_SPACE },

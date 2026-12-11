@@ -1,0 +1,5 @@
+<resources>
+    <!-- White launch background — must match the JS splash background -->
+    <color name="splash_background">#FFFFFF</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>

@@ -17,6 +17,13 @@ import ConsultationCompletedScreen from '../screens/ConsultationCompletedScreen'
 import PayoutHistoryScreen from '../screens/PayoutHistoryScreen';
 import AvailabilityScreen from '../screens/AvailabilityScreen';
 import DayAvailabilityScreen from '../screens/DayAvailabilityScreen';
+import BankDetailsScreen from '../screens/BankDetailsScreen';
+import WithdrawalsScreen from '../screens/WithdrawalsScreen';
+import NotificationsScreen from '../screens/NotificationsScreen';
+import SupportScreen from '../screens/SupportScreen';
+import NewTicketScreen from '../screens/NewTicketScreen';
+import TicketScreen from '../screens/TicketScreen';
+import PageScreen from '../screens/PageScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -53,6 +60,13 @@ export default function RootNavigator() {
       <Stack.Screen name="PayoutHistory" component={PayoutHistoryScreen} />
       <Stack.Screen name="Availability" component={AvailabilityScreen} />
       <Stack.Screen name="DayAvailability" component={DayAvailabilityScreen} />
+      <Stack.Screen name="BankDetails" component={BankDetailsScreen} />
+      <Stack.Screen name="Withdrawals" component={WithdrawalsScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
+      <Stack.Screen name="Support" component={SupportScreen} />
+      <Stack.Screen name="NewTicket" component={NewTicketScreen} />
+      <Stack.Screen name="Ticket" component={TicketScreen} />
+      <Stack.Screen name="Page" component={PageScreen} />
     </Stack.Navigator>
   );
 }

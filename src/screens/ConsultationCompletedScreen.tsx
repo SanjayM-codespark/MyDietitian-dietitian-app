@@ -3,13 +3,15 @@ import {
   ActivityIndicator,
   Image,
   Pressable,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { errorMessage } from '../api/client';
 import Card from '../components/Card';
 import {
   FileRow,
@@ -24,7 +26,6 @@ import {
   formatDuration,
   formatShortDate,
   formatTime,
-  getPatient,
   SharedFile,
 } from '../data/practice';
 import { ScreenProps } from '../navigation/types';
@@ -42,6 +43,8 @@ function Meta({ icon, text }: { icon: IconName; text: string }) {
   );
 }
 
+const MESSAGE_MAX = 500;
+
 export default function ConsultationCompletedScreen({
   navigation,
   route,
@@ -49,16 +52,20 @@ export default function ConsultationCompletedScreen({
   const insets = useSafeAreaInsets();
   const { getAppointment, shareWithPatient } = usePractice();
   const a = getAppointment(route.params.appointmentId);
-  // the meal plan attached in the Dietitian Note is offered for sharing straight away
-  const [files, setFiles] = useState<SharedFile[]>(
-    a?.sharedFiles ?? a?.note?.mealPlanFiles ?? [],
+  // what's already shared, else the meal plan + education files attached in the note
+  const [files, setFiles] = useState<SharedFile[]>(() =>
+    a?.sharedFiles?.length
+      ? a.sharedFiles
+      : [...(a?.note?.mealPlanFiles ?? []), ...(a?.note?.educationFiles ?? [])],
   );
+  const [sharing, setSharing] = useState(false);
+  const [message, setMessage] = useState(a?.sharedNote ?? '');
   const { picking, pickDocuments } = useDocumentPicker();
 
   if (!a) {
     return null;
   }
-  const p = getPatient(a.patientId);
+  const p = a.patient;
 
   const toAppointments = () =>
     navigation.navigate('Main', {
@@ -71,21 +78,30 @@ export default function ConsultationCompletedScreen({
     setFiles(prev => mergeFiles(prev, picked));
   };
 
-  const share = () => {
-    // TODO: upload the files to the API and notify the patient
-    shareWithPatient(a.id, files, '');
-    appAlert(
-      'Shared with patient',
-      `${p.name} can now see the documents in their app.`,
-      [{ text: 'Done', onPress: toAppointments }],
-      { tone: 'success' },
-    );
+  // new files are uploaded first, then POST share sends them all to the patient
+  const share = async () => {
+    setSharing(true);
+    try {
+      await shareWithPatient(a.id, files, message);
+      appAlert(
+        'Shared with patient',
+        `${p.name} can now see the documents in their app.`,
+        [{ text: 'Done', onPress: toAppointments }],
+        { tone: 'success' },
+      );
+    } catch (e) {
+      appAlert('Could not share the documents', errorMessage(e), undefined, { tone: 'warning' });
+    } finally {
+      setSharing(false);
+    }
   };
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView
+      <KeyboardAwareScrollView
+        bottomOffset={24}
+        keyboardShouldPersistTaps="handled"
         style={styles.flex}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -108,7 +124,7 @@ export default function ConsultationCompletedScreen({
             <View>
               <Text style={styles.name}>{p.name}</Text>
               <Text style={styles.sub}>
-                {p.gender}, {p.age} yrs
+                {[p.gender, p.age != null ? `${p.age} yrs` : null].filter(Boolean).join(', ')}
               </Text>
             </View>
           </View>
@@ -167,8 +183,21 @@ export default function ConsultationCompletedScreen({
               </>
             )}
           </Pressable>
+
+          <Text style={styles.messageLabel}>
+            Message to patient <Text style={styles.optional}>(optional)</Text>
+          </Text>
+          <TextInput
+            value={message}
+            onChangeText={t => setMessage(t.slice(0, MESSAGE_MAX))}
+            placeholder="e.g. Please follow this meal plan for 2 weeks."
+            placeholderTextColor={colors.placeholder}
+            multiline
+            textAlignVertical="top"
+            style={styles.message}
+          />
         </Card>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <View
         style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}
@@ -176,6 +205,7 @@ export default function ConsultationCompletedScreen({
         <PrimaryButton
           title="Share with patient"
           disabled={!files.length}
+          loading={sharing}
           onPress={share}
         />
         <Pressable
@@ -192,6 +222,18 @@ export default function ConsultationCompletedScreen({
 }
 
 const styles = StyleSheet.create({
+  messageLabel: { marginTop: 16, marginBottom: 8, fontFamily: fonts.bold, fontSize: 13.5, color: colors.text },
+  optional: { fontFamily: fonts.medium, color: colors.textMuted },
+  message: {
+    minHeight: 88,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    color: colors.text,
+  },
   root: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },

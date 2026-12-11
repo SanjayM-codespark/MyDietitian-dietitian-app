@@ -6,6 +6,7 @@ import Icon from '../components/Icon';
 import PrimaryButton from '../components/PrimaryButton';
 import ScreenHeader from '../components/ScreenHeader';
 import TimeSheet from '../components/TimeSheet';
+import { errorMessage } from '../api/client';
 import { usePractice } from '../context/PracticeContext';
 import { DAYS, formatMinutes, Range } from '../data/practice';
 import { ScreenProps } from '../navigation/types';
@@ -43,6 +44,7 @@ const overlaps = (a: Range, b: Range) => a.start < b.end && b.start < a.end;
 export default function DayAvailabilityScreen({ navigation, route }: ScreenProps<'DayAvailability'>) {
   const insets = useSafeAreaInsets();
   const { availability, setDay } = usePractice();
+  const [saving, setSaving] = useState(false);
   const label = DAYS.find(d => d.key === route.params.day)!.label;
   const saved = availability[route.params.day];
 
@@ -87,15 +89,22 @@ export default function DayAvailabilityScreen({ navigation, route }: ScreenProps
     }
   };
 
-  const save = () => {
+  const save = async () => {
     if (enabled && hours.end <= hours.start) {
       appAlert('Check your hours', 'The end time must be after the start time.', undefined, { tone: 'warning', icon: 'clock' });
       return;
     }
     // drop any breaks that no longer fit the hours
     const fitting = breaks.filter(b => b.start >= hours.start && b.end <= hours.end);
-    setDay(route.params.day, { enabled, hours, breaks: fitting });
-    navigation.goBack();
+    setSaving(true);
+    try {
+      await setDay(route.params.day, { enabled, hours, breaks: fitting });
+      navigation.goBack();
+    } catch (e) {
+      appAlert('Could not save', errorMessage(e), undefined, { tone: 'warning' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -170,7 +179,7 @@ export default function DayAvailabilityScreen({ navigation, route }: ScreenProps
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <PrimaryButton title="Save Changes" withArrow onPress={save} />
+        <PrimaryButton title="Save Changes" withArrow onPress={save} loading={saving} />
       </View>
 
       <TimeSheet

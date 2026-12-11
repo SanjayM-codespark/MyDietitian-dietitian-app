@@ -1,14 +1,34 @@
 import { ImageSourcePropType } from 'react-native';
 
-// Mock practice data from the Figma — replace with the API.
-// Photos are placeholders borrowed from the patient app; swap for real ones.
+// Practice data types (filled from the dietitian API — see src/api/mappers.ts).
+
+/** Placeholder photo for patients without one. */
+export const PERSON_PLACEHOLDER = require('../assets/images/people/placeholder.png') as ImageSourcePropType;
+
+export type PastVisit = {
+  id: string;
+  code: string;
+  date: Date;
+  area?: string;
+  weight?: number;
+  diagnosis?: string;
+  noteStatus: string;
+};
 
 export type Patient = {
   id: string;
   name: string;
-  gender: 'Male' | 'Female';
-  age: number;
+  gender: 'Male' | 'Female' | null;
+  age: number | null;
   avatar: ImageSourcePropType;
+  conditions: string[];
+  otherCondition?: string;
+  goals: string[];
+  foodPreferences: string[];
+  heightCm?: number;
+  weightKg?: number;
+  city?: string;
+  pastVisits?: PastVisit[];
 };
 
 export type Mode = 'video' | 'in-person';
@@ -19,16 +39,25 @@ export type AppointmentStatus =
   | 'completed'
   | 'declined';
 
+/** A file on the device (just picked, no id yet) or on the server (id + download link as uri). */
 export type SharedFile = {
+  /** server id — set once uploaded */
+  id?: string;
   uri: string;
   name: string;
   size: number;
   type: string | null;
+  category?: 'meal_plan' | 'education' | 'document';
+  /** already shared with the patient */
+  shared?: boolean;
 };
 
 export type Appointment = {
   id: string;
+  /** shown to the user, e.g. "BK923628" */
+  code: string;
   patientId: string;
+  patient: Patient;
   type: 'Initial Consultation' | 'Follow-Up';
   mode: Mode;
   start: Date;
@@ -37,12 +66,24 @@ export type Appointment = {
   area: string;
   notes?: string;
   status: AppointmentStatus;
+  /** rescheduled: the original slot */
+  previousStart?: Date;
+  /** RM the dietitian receives */
+  earning: number;
   /** set when the consultation ends */
   callSeconds?: number;
+  noteStatus: 'none' | 'draft' | 'submitted';
+  /** every file uploaded for this consultation (details only) */
+  files?: SharedFile[];
   sharedFiles?: SharedFile[];
   sharedNote?: string;
-  /** the dietitian's clinical note, written after the session */
+  /** the dietitian's clinical note, written after the session (details only) */
   note?: DietitianNote;
+  cancelReason?: string;
+  canAccept: boolean;
+  canDecline: boolean;
+  canReschedule: boolean;
+  canStart: boolean;
 };
 
 export type Goal = { id: string; text: string; done: boolean };
@@ -129,50 +170,17 @@ export type MetricKey =
   | 'bpSystolic'
   | 'bpDiastolic';
 
-/** Earlier readings per patient, oldest first, for the Monitoring trend lines. */
-export const PATIENT_HISTORY: Record<
-  string,
-  Partial<Record<MetricKey, number[]>>
-> = {
-  p1: {
-    weight: [92.4, 91.0],
-    waist: [104, 102],
-    cholesterol: [232, 221],
-    glucose: [168, 142],
-    bpSystolic: [142, 136],
-    bpDiastolic: [92, 88],
-  },
-  p2: {
-    weight: [73.1, 71.3],
-    waist: [78, 75],
-    cholesterol: [212, 200],
-    glucose: [118, 110],
-    bpSystolic: [128, 124],
-    bpDiastolic: [82, 80],
-  },
-  p3: {
-    weight: [81.0, 80.2],
-    waist: [96, 95],
-    cholesterol: [198, 190],
-    glucose: [104, 101],
-    bpSystolic: [146, 140],
-    bpDiastolic: [94, 90],
-  },
-  p4: {
-    weight: [68.0, 66.4],
-    waist: [82, 80],
-    cholesterol: [186, 180],
-    glucose: [96, 94],
-    bpSystolic: [118, 116],
-    bpDiastolic: [76, 76],
-  },
-};
+/** Earlier readings per metric, oldest first, for the Monitoring trend lines (from GET note → history). */
+export type PatientHistory = Partial<Record<MetricKey, number[]>>;
 
 export type Payout = {
   id: string;
+  bookingCode: string;
+  patientName: string;
   amount: number;
   consultationDate: Date;
   status: 'pending' | 'requested' | 'paid';
+  reference?: string;
 };
 
 export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -196,156 +204,15 @@ export const DAYS: { key: DayKey; label: string }[] = [
   { key: 'sun', label: 'Sunday' },
 ];
 
-export const PATIENTS: Patient[] = [
-  {
-    id: 'p1',
-    name: 'Amir',
-    gender: 'Male',
-    age: 34,
-    avatar: require('../assets/images/people/amir.png'),
-  },
-  {
-    id: 'p2',
-    name: 'Nur Aisyah',
-    gender: 'Female',
-    age: 28,
-    avatar: require('../assets/images/people/nur_aisyah.png'),
-  },
-  {
-    id: 'p3',
-    name: 'Lim Jun Hao',
-    gender: 'Male',
-    age: 41,
-    avatar: require('../assets/images/people/lim_jun_hao.png'),
-  },
-  {
-    id: 'p4',
-    name: 'Lee Xin Yi',
-    gender: 'Female',
-    age: 31,
-    avatar: require('../assets/images/people/lee_xin_yi.png'),
-  },
-];
-
-export const getPatient = (id: string) => PATIENTS.find(p => p.id === id)!;
-
-/** the signed-in dietitian (until the API provides the profile) */
-export const ME = {
-  name: 'Nur Farhana',
-  role: 'Renal Dietitian',
-  avatar:
-    require('../assets/images/people/nur_farhana.png') as ImageSourcePropType,
-};
-
-const at = (dayOffset: number, h: number, m = 0) => {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + dayOffset, h, m);
-};
-
-// Dates are relative to today so "Today" / "Tomorrow" read correctly.
-export function initialAppointments(): Appointment[] {
-  return [
-    {
-      id: 'a1',
-      patientId: 'p1',
-      type: 'Initial Consultation',
-      mode: 'video',
-      start: at(1, 10),
-      durationMins: 30,
-      fee: 150,
-      area: 'Diabetes Nutrition',
-      notes: 'Newly diagnosed with type 2 diabetes; wants help planning meals.',
-      status: 'pending',
-    },
-    {
-      id: 'a2',
-      patientId: 'p2',
-      type: 'Initial Consultation',
-      mode: 'video',
-      start: at(0, 11, 30),
-      durationMins: 30,
-      fee: 180,
-      area: 'Body Weight Management',
-      notes: 'Review progress, update diet plan and discuss next goals.',
-      status: 'upcoming',
-    },
-    {
-      id: 'a3',
-      patientId: 'p3',
-      type: 'Follow-Up',
-      mode: 'in-person',
-      start: at(0, 14),
-      durationMins: 30,
-      fee: 150,
-      area: 'Renal Nutrition',
-      notes: 'Check latest kidney function results and adjust protein intake.',
-      status: 'pending',
-    },
-    {
-      id: 'a4',
-      patientId: 'p4',
-      type: 'Follow-Up',
-      mode: 'video',
-      start: at(1, 11),
-      durationMins: 30,
-      fee: 150,
-      area: 'Weight Management',
-      status: 'pending',
-    },
-    {
-      id: 'a5',
-      patientId: 'p3',
-      type: 'Follow-Up',
-      mode: 'in-person',
-      start: at(-2, 14),
-      durationMins: 30,
-      fee: 150,
-      area: 'Renal Nutrition',
-      status: 'completed',
-      callSeconds: 27 * 60 + 10,
-    },
-    {
-      id: 'a6',
-      patientId: 'p4',
-      type: 'Follow-Up',
-      mode: 'video',
-      start: at(-1, 11),
-      durationMins: 30,
-      fee: 150,
-      area: 'Weight Management',
-      status: 'declined',
-    },
-  ];
-}
-
-export const INITIAL_PAYOUTS: Payout[] = [
-  {
-    id: 'po1',
-    amount: 120,
-    consultationDate: new Date(2026, 9, 25),
-    status: 'pending',
-  },
-  {
-    id: 'po2',
-    amount: 130,
-    consultationDate: new Date(2026, 9, 27),
-    status: 'pending',
-  },
-];
-
 const NINE_TO_FIVE: Range = { start: 9 * 60, end: 17 * 60 };
-const LUNCH: Range = { start: 13 * 60, end: 14 * 60 };
 
-export const INITIAL_AVAILABILITY: Record<DayKey, DayAvailability> = {
-  mon: {
-    enabled: true,
-    hours: NINE_TO_FIVE,
-    breaks: [LUNCH, { start: 15 * 60 + 30, end: 16 * 60 }],
-  },
-  tue: { enabled: true, hours: NINE_TO_FIVE, breaks: [LUNCH] },
-  wed: { enabled: true, hours: { start: 9 * 60, end: 13 * 60 }, breaks: [] },
-  thu: { enabled: true, hours: NINE_TO_FIVE, breaks: [LUNCH] },
-  fri: { enabled: true, hours: NINE_TO_FIVE, breaks: [LUNCH] },
+/** shown until GET /availability answers */
+export const EMPTY_AVAILABILITY: Record<DayKey, DayAvailability> = {
+  mon: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
+  tue: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
+  wed: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
+  thu: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
+  fri: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
   sat: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
   sun: { enabled: false, hours: NINE_TO_FIVE, breaks: [] },
 };

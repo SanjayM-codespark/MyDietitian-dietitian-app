@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
+import { CompositeScreenProps, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -10,44 +10,81 @@ import Icon, { IconName } from '../components/Icon';
 import { TAB_BAR_SPACE } from '../components/TabBar';
 import { useAppointmentActions } from '../components/useAppointmentActions';
 import { usePractice } from '../context/PracticeContext';
-import { useRegistration } from '../context/RegistrationContext';
-import { formatDate, formatRange, formatTime, getPatient, isToday, ME, MODE_LABEL } from '../data/practice';
+import { imageFrom, toAppointment } from '../api/mappers';
+import { ApiHome, getHome } from '../api/dietitian';
+import { useSession } from '../context/SessionContext';
+import { Appointment, formatDate, formatRange, formatRM, formatTime, MODE_LABEL } from '../data/practice';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
-import { appAlert } from '../components/AppAlert';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Home'>,
   NativeStackScreenProps<RootStackParamList>
 >;
 
-// TODO: from the API. Icons stand in for the Figma's 3D illustrations until they're exported.
-const STATS: { value: string; label: string; icon: IconName; tint: string; fg: string }[] = [
-  { value: '12', label: "Today's Bookings", icon: 'calendarTab', tint: '#E4EEFF', fg: '#3B6FD8' },
-  { value: '142', label: 'Active Patients', icon: 'user', tint: '#FFEADF', fg: '#E0662C' },
-  { value: 'RM 1200', label: "This Month's Earnings", icon: 'coins', tint: '#FFF3D6', fg: '#C98A12' },
-  { value: '36', label: 'Diet Plans Shared', icon: 'document', tint: '#E3F5DA', fg: '#3E9B2F' },
-];
+// Icons stand in for the Figma's 3D illustrations until they're exported.
+const statCards = (stats: ApiHome['stats'] | undefined) => {
+  const v = (n: number | undefined) => (n == null ? '–' : String(n));
+  const cards: { value: string; label: string; icon: IconName; tint: string; fg: string }[] = [
+    { value: v(stats?.todays_bookings), label: "Today's Bookings", icon: 'calendarTab', tint: '#E4EEFF', fg: '#3B6FD8' },
+    { value: v(stats?.active_patients), label: 'Active Patients', icon: 'user', tint: '#FFEADF', fg: '#E0662C' },
+    {
+      value: stats ? formatRM(stats.month_earnings, 0) : '–',
+      label: "This Month's Earnings",
+      icon: 'coins',
+      tint: '#FFF3D6',
+      fg: '#C98A12',
+    },
+    { value: v(stats?.diet_plans_shared), label: 'Diet Plans Shared', icon: 'document', tint: '#E3F5DA', fg: '#3E9B2F' },
+  ];
+  return cards;
+};
 
 export default function HomeScreen({ navigation }: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { appointments } = usePractice();
-  const { registration } = useRegistration();
+  const { getAppointment, appointments } = usePractice();
+  const { user } = useSession();
   const actions = useAppointmentActions();
+  const [home, setHome] = useState<ApiHome | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
-  const name = registration.fullName.trim() || ME.name;
+  // GET /home whenever Home comes into view, and after accept / decline / reschedule
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getHome()
+        .then(h => {
+          if (active) {
+            setHome(h);
+            setLoadError(false);
+          }
+        })
+        .catch(() => active && setLoadError(true));
+      return () => {
+        active = false;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [appointments]),
+  );
+
+  const name = home?.user.name || user?.profile.full_name || user?.name || '';
   const firstName = name.split(' ').slice(0, 2).join(' ');
+  const role = home?.user.role || user?.profile.title || '';
+  const avatar = imageFrom(home?.user.avatar_url ?? user?.avatar_url);
+  const STATS = statCards(home?.stats);
 
-  const request = appointments
-    .filter(a => a.status === 'pending')
-    .sort((a, b) => a.start.getTime() - b.start.getTime())[0];
-  const today = appointments
-    .filter(a => a.status === 'upcoming' && isToday(a.start))
+  // prefer the latest copy (after an action) over what /home sent
+  const latest = (a: Appointment) => getAppointment(a.id) ?? a;
+  const nextRequest = home?.next_request ? latest(toAppointment(home.next_request)) : undefined;
+  const request = nextRequest?.status === 'pending' ? nextRequest : undefined;
+  const today = (home?.today ?? [])
+    .map(a => latest(toAppointment(a)))
+    .filter(a => a.status === 'upcoming')
     .sort((a, b) => a.start.getTime() - b.start.getTime());
 
-  // TODO: notifications screen for dietitians (not in the Figma yet)
-  const openNotifications = () => appAlert('Notifications', 'You have no new notifications.', undefined, { icon: 'bell' });
+  const openNotifications = () => navigation.navigate('Notifications');
+  const unread = home?.unread_notifications ?? 0;
 
   return (
     <View style={styles.root}>
@@ -68,20 +105,21 @@ export default function HomeScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Image source={ME.avatar} style={styles.avatar} />
+          <Image source={avatar} style={styles.avatar} />
           <View style={styles.flex}>
             <Text style={styles.hi} numberOfLines={1}>
               Hi, {firstName}!
             </Text>
-            <Text style={styles.role}>{ME.role}</Text>
+            <Text style={styles.role}>{role}</Text>
           </View>
           <Pressable
             onPress={openNotifications}
             style={styles.bell}
             accessibilityRole="button"
-            accessibilityLabel="Notifications"
+            accessibilityLabel={unread ? `Notifications, ${unread} unread` : 'Notifications'}
           >
             <Icon name="bell" size={20} strokeWidth={2} color={colors.text} />
+            {unread > 0 && <View style={styles.badge} />}
           </Pressable>
         </View>
 
@@ -96,6 +134,38 @@ export default function HomeScreen({ navigation }: Props) {
             </Card>
           ))}
         </View>
+
+        {home && !home.accepting_bookings && (
+          <Pressable
+            onPress={() => navigation.navigate('Availability')}
+            style={styles.paused}
+            accessibilityRole="button"
+          >
+            <Icon name="info" size={18} strokeWidth={1.8} color={colors.text} />
+            <Text style={styles.pausedText}>You’re not accepting new bookings.</Text>
+            <Text style={styles.pausedLink}>Turn on</Text>
+          </Pressable>
+        )}
+
+        {/* banners from /home, e.g. "Grow your practice → Edit profile" */}
+        {home?.banners
+          .filter(b => !!b.image_url)
+          .slice(0, 1)
+          .map(b => (
+            <Pressable
+              key={b.id}
+              onPress={() => b.cta_link.includes('profile') && navigation.navigate('ProfessionalProfile', { mode: 'edit' })}
+              style={styles.bannerCard}
+              accessibilityRole="button"
+              accessibilityLabel={`${b.title}. ${b.cta_label}`}
+            >
+              <Image
+                source={{ uri: b.image_url! }}
+                style={[styles.banner, { height: (width - 34) * 0.42 }]}
+                resizeMode="cover"
+              />
+            </Pressable>
+          ))}
 
         {request && (
           <View style={styles.sectionRow}>
@@ -114,9 +184,9 @@ export default function HomeScreen({ navigation }: Props) {
               </Text>
             </View>
             <Pressable onPress={() => actions.open(request)} style={styles.requestBody}>
-              <Image source={getPatient(request.patientId).avatar} style={styles.reqAvatar} />
+              <Image source={request.patient.avatar} style={styles.reqAvatar} />
               <View style={styles.flex}>
-                <Text style={styles.reqName}>{getPatient(request.patientId).name}</Text>
+                <Text style={styles.reqName}>{request.patient.name}</Text>
                 <Text style={styles.reqMode}>{MODE_LABEL[request.mode]}</Text>
               </View>
               <View style={styles.modeIcon}>
@@ -150,10 +220,16 @@ export default function HomeScreen({ navigation }: Props) {
         </View>
 
         {today.length === 0 ? (
-          <Text style={styles.empty}>No consultations scheduled for today.</Text>
+          <Text style={styles.empty}>
+            {!home && !loadError
+              ? 'Loading…'
+              : loadError
+              ? 'Could not load today’s consultations. Check your connection.'
+              : 'No consultations scheduled for today.'}
+          </Text>
         ) : (
           today.map(a => {
-            const p = getPatient(a.patientId);
+            const p = a.patient;
             return (
               <Pressable key={a.id} onPress={() => actions.open(a)} style={styles.todayWrap}>
                 <Card style={styles.todayCard}>
@@ -194,6 +270,31 @@ const styles = StyleSheet.create({
   avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#E6E7E5' },
   hi: { fontFamily: fonts.bold, fontSize: 23, color: colors.primary },
   role: { marginTop: 2, fontFamily: fonts.medium, fontSize: 13, color: colors.textSoft },
+  paused: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: PAD,
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#FDF1D6',
+  },
+  pausedText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 13, color: colors.text },
+  pausedLink: { fontFamily: fonts.bold, fontSize: 13, color: colors.primary },
+  bannerCard: { marginHorizontal: PAD, marginTop: 16, borderRadius: 16, overflow: 'hidden' },
+  banner: { width: '100%', backgroundColor: colors.limeTint },
+  badge: {
+    position: 'absolute',
+    top: 9,
+    right: 10,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: colors.white,
+    backgroundColor: colors.danger,
+  },
   bell: {
     width: 42,
     height: 42,

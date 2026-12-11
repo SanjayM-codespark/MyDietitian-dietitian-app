@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Card from '../components/Card';
 import Icon from '../components/Icon';
 import ScreenHeader from '../components/ScreenHeader';
+import { errorMessage } from '../api/client';
+import { appAlert } from '../components/AppAlert';
 import { usePractice } from '../context/PracticeContext';
 import { DAYS, formatMinutes } from '../data/practice';
 import { ScreenProps } from '../navigation/types';
@@ -11,7 +14,14 @@ import { colors, fonts } from '../theme';
 
 export default function AvailabilityScreen({ navigation }: ScreenProps<'Availability'>) {
   const insets = useSafeAreaInsets();
-  const { accepting, setAccepting, availability, setDay } = usePractice();
+  const { accepting, setAccepting, availability, setDay, refreshAvailability } = usePractice();
+  const failed = (e: unknown) => appAlert('Could not update availability', errorMessage(e), undefined, { tone: 'warning' });
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshAvailability().catch(() => {});
+    }, [refreshAvailability]),
+  );
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -30,7 +40,7 @@ export default function AvailabilityScreen({ navigation }: ScreenProps<'Availabi
           </View>
           <Switch
             value={accepting}
-            onValueChange={setAccepting}
+            onValueChange={on => setAccepting(on).catch(failed)}
             trackColor={{ false: colors.track, true: colors.primary }}
             thumbColor={colors.white}
             accessibilityLabel="Accepting new bookings"
@@ -46,7 +56,7 @@ export default function AvailabilityScreen({ navigation }: ScreenProps<'Availabi
             return (
               <View key={d.key} style={[styles.day, i < DAYS.length - 1 && styles.divider]}>
                 <Pressable
-                  onPress={() => setDay(d.key, { ...day, enabled: !day.enabled })}
+                  onPress={() => setDay(d.key, { ...day, enabled: !day.enabled }).catch(failed)}
                   hitSlop={8}
                   style={[styles.checkbox, day.enabled && styles.checkboxOn]}
                   accessibilityRole="checkbox"

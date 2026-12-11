@@ -14,7 +14,8 @@ export type RootStackParamList = {
   Splash: undefined;
   Onboarding: undefined;
   CreateAccount: undefined;
-  VerifyOtp: { contact: string };
+  /** debugOtp: returned by send-OTP on test servers — prefilled in dev builds */
+  VerifyOtp: { contact: string; debugOtp?: string };
   IdentityVerification: undefined;
   /** edit: opened from Profile ("Edit Profile") instead of during sign-up */
   ProfessionalProfile: { mode?: 'edit' } | undefined;
@@ -27,6 +28,16 @@ export type RootStackParamList = {
   PayoutHistory: undefined;
   Availability: undefined;
   DayAvailability: { day: DayKey };
+  BankDetails: undefined;
+  Withdrawals: undefined;
+  Notifications: undefined;
+  // Help & Support
+  Support: undefined;
+  NewTicket: undefined;
+  /** CMS page — privacy-policy, terms-and-conditions */
+  Page: { slug: string; title: string };
+  /** created: just submitted — shows a "ticket sent" note */
+  Ticket: { ticketId: string; created?: boolean };
 };
 
 export type ScreenProps<T extends keyof RootStackParamList> =

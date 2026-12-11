@@ -8,6 +8,9 @@ import {
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { errorMessage } from '../api/client';
+import { sendOtp as requestOtp } from '../api/dietitian';
+import { appAlert } from '../components/AppAlert';
 import { AppleLogo, CheckBadge, GoogleLogo } from '../components/Icon';
 import InputField from '../components/InputField';
 import PrimaryButton from '../components/PrimaryButton';
@@ -18,26 +21,48 @@ import { colors, fonts, radius, spacing } from '../theme';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[0-9\s-]{9,15}$/;
 
+/** The API wants mobiles in E.164 — "012-345 6789" → "+60123456789" (Malaysia). */
+function toE164(phone: string) {
+  const digits = phone.replace(/[^0-9]/g, '');
+  if (phone.trim().startsWith('+') || digits.startsWith('60')) {
+    return `+${digits}`;
+  }
+  return `+60${digits.replace(/^0/, '')}`;
+}
+
 export default function CreateAccountScreen({
   navigation,
 }: ScreenProps<'CreateAccount'>) {
   const { update } = useRegistration();
   const [contact, setContact] = useState('');
+  const [sending, setSending] = useState(false);
 
   const value = contact.trim();
   const isEmail = /[a-z@]/i.test(value);
   const valid = isEmail ? EMAIL_RE.test(value) : PHONE_RE.test(value);
 
-  const sendOtp = () => {
-    update({ contact: value });
-    // TODO: call send-OTP API
-    navigation.navigate('VerifyOtp', { contact: value });
+  const sendOtp = async () => {
+    if (sending) {
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await requestOtp(isEmail ? value.toLowerCase() : toE164(value));
+      update({ contact: res.contact });
+      navigation.navigate('VerifyOtp', { contact: res.contact, debugOtp: res.debug_otp });
+    } catch (e) {
+      appAlert('Could not send the code', errorMessage(e), undefined, { tone: 'warning' });
+    } finally {
+      setSending(false);
+    }
   };
 
-  const socialSignIn = (_provider: 'google' | 'apple') => {
-    // TODO: wire Google / Apple sign-in
-    navigation.navigate('IdentityVerification');
-  };
+  // TODO: the dietitian API has no Google / Apple sign-in endpoint yet
+  const socialSignIn = (provider: 'google' | 'apple') =>
+    appAlert(
+      `${provider === 'google' ? 'Google' : 'Apple'} sign-in is coming soon`,
+      'Please continue with your mobile number or email for now.',
+    );
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -77,6 +102,7 @@ export default function CreateAccountScreen({
             title="Send OTP"
             onPress={sendOtp}
             disabled={!valid}
+            loading={sending}
             style={styles.sendBtn}
           />
 
@@ -100,7 +126,8 @@ export default function CreateAccountScreen({
 
         <Text style={styles.footer}>
           Already have an account?{' '}
-          <Text style={styles.footerLink} onPress={() => {/* TODO: Login */}}>
+          {/* the same OTP flow signs existing dietitians in */}
+          <Text style={styles.footerLink} onPress={() => valid && sendOtp()}>
             Log In
           </Text>
         </Text>

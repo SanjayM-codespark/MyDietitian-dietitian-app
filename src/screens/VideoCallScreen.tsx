@@ -13,14 +13,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import Icon, { IconName } from '../components/Icon';
 import { usePractice } from '../context/PracticeContext';
-import { getPatient, ME } from '../data/practice';
+import { errorMessage } from '../api/client';
+import { imageFrom } from '../api/mappers';
+import { appAlert } from '../components/AppAlert';
+import { useSession } from '../context/SessionContext';
 import { ScreenProps } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
 // TODO: real video. This screen is the UI only — the patient's "video" is
 // their photo and the self-view is the dietitian's profile photo. Plug in a
 // video SDK (Agora / LiveKit / Stream …) for the actual streams.
-const SELF = ME.avatar; // TODO: the dietitian's own camera
 const CONNECT_MS = 1500;
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -56,6 +58,9 @@ export default function VideoCallScreen({ navigation, route }: ScreenProps<'Vide
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { getAppointment, complete } = usePractice();
+  const { user } = useSession();
+  const self = imageFrom(user?.avatar_url); // TODO: the dietitian's own camera
+  const [ending, setEnding] = useState(false);
   const b = getAppointment(route.params.appointmentId);
 
   const [connected, setConnected] = useState(false);
@@ -98,7 +103,7 @@ export default function VideoCallScreen({ navigation, route }: ScreenProps<'Vide
     );
   }
 
-  const patient = getPatient(b.patientId);
+  const patient = b.patient;
   // TODO: export a full-size photo — the patient's avatar is the best we have
   const remote = patient.avatar;
 
@@ -106,9 +111,19 @@ export default function VideoCallScreen({ navigation, route }: ScreenProps<'Vide
     Animated.timing(flip, { toValue: 1, duration: 420, useNativeDriver: true }).start(() => flip.setValue(0));
   };
 
-  const endCall = () => {
-    complete(b.id, seconds);
-    navigation.replace('DietitianNote', { appointmentId: b.id });
+  // POST /complete marks the consultation done; then straight to the note
+  const endCall = async () => {
+    if (ending) {
+      return;
+    }
+    setEnding(true);
+    try {
+      await complete(b.id, seconds);
+      navigation.replace('DietitianNote', { appointmentId: b.id });
+    } catch (e) {
+      // e.g. "This consultation has not started yet."
+      appAlert('Call ended', errorMessage(e), [{ text: 'OK', onPress: () => navigation.goBack() }], { tone: 'warning' });
+    }
   };
 
   return (
@@ -143,7 +158,7 @@ export default function VideoCallScreen({ navigation, route }: ScreenProps<'Vide
         ]}
       >
         {cameraOn ? (
-          <Image source={SELF} style={styles.selfImg} resizeMode="cover" />
+          <Image source={self} style={styles.selfImg} resizeMode="cover" />
         ) : (
           <View style={[styles.selfImg, styles.selfOff]}>
             <Icon name="videoOff" size={26} strokeWidth={1.8} color={colors.white} />

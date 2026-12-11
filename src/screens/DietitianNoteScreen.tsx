@@ -19,6 +19,9 @@ import {
 } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Polyline } from 'react-native-svg';
+import { errorMessage, isApiError } from '../api/client';
+import { ApiHistory, getNote, saveNoteDraft, submitNote } from '../api/dietitian';
+import { noteBody, toHistory, toNote } from '../api/mappers';
 import { appAlert } from '../components/AppAlert';
 import {
   FileRow,
@@ -35,9 +38,8 @@ import {
   DietitianNote,
   EMPTY_NOTE,
   FOLLOW_UP_OPTIONS,
-  getPatient,
   MetricKey,
-  PATIENT_HISTORY,
+  PatientHistory,
   SharedFile,
 } from '../data/practice';
 import { ScreenProps } from '../navigation/types';
@@ -173,25 +175,61 @@ function NoteBox({
   );
 }
 
+/** Picked files are uploaded straight away (POST files) and deleted on × (DELETE file). */
 function UploadBox({
   files,
   onChange,
   label,
+  upload,
+  remove,
 }: {
   files: SharedFile[];
   onChange: (files: SharedFile[]) => void;
   label: string;
+  upload: (file: SharedFile) => Promise<SharedFile>;
+  remove: (file: SharedFile) => Promise<void>;
 }) {
-  const { picking, pickDocuments } = useDocumentPicker();
-  const add = async () => onChange(mergeFiles(files, await pickDocuments()));
+  const { picking: choosing, pickDocuments } = useDocumentPicker();
+  const [busy, setBusy] = useState(false);
+  const picking = choosing || busy;
+
+  const add = async () => {
+    const picked = await pickDocuments();
+    if (!picked.length) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved: SharedFile[] = [];
+      for (const f of picked) {
+        saved.push(await upload(f));
+      }
+      onChange(mergeFiles(files, saved));
+    } catch (e) {
+      appAlert('Could not upload the file', isApiError(e) ? e.field('file') ?? e.message : errorMessage(e), undefined, {
+        tone: 'warning',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const drop = async (f: SharedFile) => {
+    setBusy(true);
+    try {
+      await remove(f);
+      onChange(files.filter(x => (f.id ? x.id !== f.id : x.uri !== f.uri)));
+    } catch (e) {
+      appAlert('Could not remove the file', errorMessage(e), undefined, { tone: 'warning' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <View style={styles.uploadWrap}>
       {files.map(f => (
-        <FileRow
-          key={f.uri}
-          file={f}
-          onRemove={() => onChange(files.filter(x => x.uri !== f.uri))}
-        />
+        <FileRow key={f.id ?? f.uri} file={f} onRemove={() => drop(f)} />
       ))}
       <Pressable
         onPress={add}
@@ -401,10 +439,40 @@ export default function DietitianNoteScreen({
 }: ScreenProps<'DietitianNote'>) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { getAppointment, saveNote } = usePractice();
+  const { getAppointment, loadAppointment, uploadFile, removeFile } = usePractice();
   const a = getAppointment(route.params.appointmentId);
+  const appointmentId = route.params.appointmentId;
 
   const [note, setNote] = useState<DietitianNote>(() => a?.note ?? EMPTY_NOTE);
+  // GET note: saved note (or the goal template), follow-up options and the patient's earlier readings
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [history, setHistory] = useState<PatientHistory>({});
+  const [checkIns, setCheckIns] = useState<ApiHistory['patient_progress']>([]);
+  const [followUps, setFollowUps] = useState<string[]>(FOLLOW_UP_OPTIONS);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoadError(null);
+    getNote(appointmentId)
+      .then(res => {
+        if (!active) {
+          return;
+        }
+        setNote(toNote(res.note, res.template?.goals?.map((g, i) => ({ id: g.id ?? `g${i + 1}`, text: g.text, done: g.done }))));
+        setHistory(toHistory(res.history));
+        setCheckIns(res.history?.patient_progress ?? []);
+        if (res.follow_up_options?.length) {
+          setFollowUps(res.follow_up_options);
+        }
+        setLoaded(true);
+      })
+      .catch(e => active && setLoadError(errorMessage(e)));
+    return () => {
+      active = false;
+    };
+  }, [appointmentId]);
   const [step, setStep] = useState<Step>(1);
   const [open, setOpen] = useState<Record<SectionKey, boolean>>({
     anthro: true,
@@ -435,11 +503,22 @@ export default function DietitianNoteScreen({
         { text: 'Keep Writing', style: 'cancel' },
         {
           text: 'Leave',
-          onPress: () => {
-            if (a) {
-              saveNote(a.id, { ...note, submittedAt: undefined });
+          onPress: async () => {
+            if (!loaded) {
+              navigation.goBack();
+              return;
             }
-            navigation.goBack();
+            // PUT note — saved as a draft
+            setSaving(true);
+            try {
+              await saveNoteDraft(appointmentId, noteBody(note));
+              loadAppointment(appointmentId).catch(() => {});
+              navigation.goBack();
+            } catch (e) {
+              appAlert('Could not save the draft', errorMessage(e), undefined, { tone: 'warning' });
+            } finally {
+              setSaving(false);
+            }
           },
         },
       ],
@@ -461,8 +540,7 @@ export default function DietitianNoteScreen({
   if (!a) {
     return null;
   }
-  const p = getPatient(a.patientId);
-  const history = PATIENT_HISTORY[a.patientId] ?? {};
+  const p = a.patient;
   const bmi = bmiOf(note.weight, note.height);
 
   const toggle = (k: SectionKey) => {
@@ -528,6 +606,7 @@ export default function DietitianNoteScreen({
       blocked(missingStep2());
       return;
     }
+    saveQuietly();
     goTo(target);
   };
 
@@ -537,24 +616,45 @@ export default function DietitianNoteScreen({
       blocked(miss);
       return;
     }
+    saveQuietly();
     goTo(3);
   };
 
-  const submit = () => {
+  // the draft is saved quietly as the dietitian moves between steps
+  const saveQuietly = () => {
+    saveNoteDraft(a.id, noteBody(note)).catch(() => {});
+  };
+
+  const submit = async () => {
     const miss = missingStep3();
     if (miss.length) {
       blocked(miss);
       return;
     }
-    // TODO: send the note to the API
-    saveNote(a.id, { ...note, submittedAt: new Date() });
-    navigation.replace('ConsultationCompleted', { appointmentId: a.id });
+    setSaving(true);
+    try {
+      // POST note/submit — the server checks the note is complete
+      await submitNote(a.id, noteBody(note));
+      await loadAppointment(a.id).catch(() => {});
+      navigation.replace('ConsultationCompleted', { appointmentId: a.id });
+    } catch (e) {
+      if (isApiError(e) && Object.keys(e.errors).length) {
+        blocked(Object.values(e.errors).map(m => m[0]));
+      } else {
+        appAlert('Could not submit the note', errorMessage(e), undefined, { tone: 'warning' });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const uploadTo = (category: 'meal_plan' | 'education') => (f: SharedFile) => uploadFile(a.id, category, f);
+  const removeUpload = (f: SharedFile) => (f.id ? removeFile(a.id, f.id) : Promise.resolve());
 
   const addGoal = () => {
     const text = (newGoal ?? '').trim();
     if (text) {
-      set('goals')([...note.goals, { id: `g${Date.now()}`, text, done: true }]);
+      set('goals')([...note.goals, { id: `new-${Date.now()}`, text, done: true }]);
     }
     setNewGoal(null);
   };
@@ -570,6 +670,15 @@ export default function DietitianNoteScreen({
         Step {step} of 3 · {p.name}
       </Text>
 
+      {!loaded ? (
+        <View style={styles.loading}>
+          {loadError ? (
+            <Text style={styles.loadError}>{loadError}</Text>
+          ) : (
+            <ActivityIndicator color={colors.primary} />
+          )}
+        </View>
+      ) : (
       <KeyboardAwareScrollView
         ref={scroll}
         style={styles.flex}
@@ -759,6 +868,8 @@ export default function DietitianNoteScreen({
               label="meal plan"
               files={note.mealPlanFiles}
               onChange={set('mealPlanFiles')}
+              upload={uploadTo('meal_plan')}
+              remove={removeUpload}
             />
             <Label text="iv. Nutrition Education" required />
             <NoteBox
@@ -771,6 +882,8 @@ export default function DietitianNoteScreen({
               label="education material"
               files={note.educationFiles}
               onChange={set('educationFiles')}
+              upload={uploadTo('education')}
+              remove={removeUpload}
             />
           </Section>
         )}
@@ -881,9 +994,31 @@ export default function DietitianNoteScreen({
               ))}
             </View>
 
+            {/* what the patient logs weekly in the patient app (history.patient_progress) */}
+            {checkIns.length > 0 && (
+              <View style={styles.checkIns}>
+                <Text style={styles.checkInsTitle}>Patient’s weekly check-ins</Text>
+                <View style={[styles.checkInRow, styles.checkInHead]}>
+                  {['Week', 'Weight', 'Waist', 'Body fat'].map(h => (
+                    <Text key={h} style={[styles.checkInCell, styles.checkInHeadText]}>
+                      {h}
+                    </Text>
+                  ))}
+                </View>
+                {checkIns.map(c => (
+                  <View key={c.week} style={styles.checkInRow}>
+                    <Text style={styles.checkInCell}>{c.week}</Text>
+                    <Text style={styles.checkInCell}>{c.weight} kg</Text>
+                    <Text style={styles.checkInCell}>{c.waist} cm</Text>
+                    <Text style={styles.checkInCell}>{c.body_fat}%</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
             <Label text="iii. Next Appointment Date" required />
             <SelectField
-              options={FOLLOW_UP_OPTIONS}
+              options={followUps}
               value={note.nextAppointment ? [note.nextAppointment] : []}
               onChange={v => set('nextAppointment')(v[0] ?? '')}
               open={followUpOpen}
@@ -894,6 +1029,7 @@ export default function DietitianNoteScreen({
           </Section>
         )}
       </KeyboardAwareScrollView>
+      )}
 
       <View
         style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}
@@ -902,6 +1038,8 @@ export default function DietitianNoteScreen({
           <PrimaryButton
             title="Save & Continue"
             onPress={() => continueFrom1()}
+            disabled={!loaded}
+            loading={saving}
           />
         ) : (
           <View style={styles.footerRow}>
@@ -919,6 +1057,7 @@ export default function DietitianNoteScreen({
               <PrimaryButton
                 title={step === 2 ? 'Next' : 'Submit Note'}
                 onPress={step === 2 ? continueFrom2 : submit}
+                loading={saving}
               />
             </View>
           </View>
@@ -946,6 +1085,14 @@ export default function DietitianNoteScreen({
 }
 
 const styles = StyleSheet.create({
+  checkIns: { marginTop: 14, padding: 12, borderRadius: 12, backgroundColor: '#F6FBF1' },
+  checkInsTitle: { marginBottom: 6, fontFamily: fonts.bold, fontSize: 13.5, color: colors.primary },
+  checkInRow: { flexDirection: 'row', paddingVertical: 6 },
+  checkInHead: { borderBottomWidth: 1, borderBottomColor: colors.border },
+  checkInCell: { flex: 1, fontFamily: fonts.medium, fontSize: 12.5, color: colors.text },
+  checkInHeadText: { fontFamily: fonts.bold, color: colors.textSoft },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  loadError: { fontFamily: fonts.medium, fontSize: 14, color: colors.textSoft, textAlign: 'center' },
   root: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
