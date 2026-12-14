@@ -18,10 +18,13 @@ let onUnauthorized: (() => void) | null = null;
 export class ApiError extends Error {
   status: number;
   errors: Record<string, string[]>;
-  constructor(message: string, status: number, errors: Record<string, string[]> = {}) {
+  /** machine-readable reason some endpoints send, e.g. 'waiting' or 'no_host_available' */
+  code?: string;
+  constructor(message: string, status: number, errors: Record<string, string[]> = {}, code?: string) {
     super(message);
     this.status = status;
     this.errors = errors;
+    this.code = code;
   }
   /** first message for a field, e.g. err.field('otp') */
   field(name: string) {
@@ -133,7 +136,7 @@ export async function request<T>(method: string, path: string, opts: Options = {
     const message =
       json?.message ||
       (res.status === 429 ? 'Too many attempts. Please wait a moment and try again.' : `Request failed (${res.status}).`);
-    throw new ApiError(message, res.status, json?.errors ?? {});
+    throw new ApiError(message, res.status, json?.errors ?? {}, typeof json?.code === 'string' ? json.code : undefined);
   }
   return json as T;
 }

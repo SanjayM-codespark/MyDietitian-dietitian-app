@@ -33,6 +33,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>MyDietitian uses the camera for video consultations with your patients.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MyDietitian uses the microphone for video consultations.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>MyDietitian uses Bluetooth for headsets during video consultations.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
 	<key>RCTNewArchEnabled</key>

@@ -359,6 +359,47 @@ export const rescheduleAppointment = (id: string, start: string) =>
   api.post<{ appointment: ApiAppointment }>(`/appointments/${id}/reschedule`, { start });
 export const completeAppointment = (id: string, callSeconds?: number) =>
   api.post<{ appointment: ApiAppointment }>(`/appointments/${id}/complete`, callSeconds ? { call_seconds: callSeconds } : {});
+// ---------- video call (Zoom) ----------
+// see backend docs/VIDEO_CALL_API.md
+
+export type MeetingStatus = 'too_early' | 'waiting' | 'live' | 'ended' | 'expired' | 'unavailable';
+
+export type ApiMeeting = {
+  status: MeetingStatus;
+  can_join: boolean;
+  opens_at: string | null;
+  closes_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  patient_joined_at: string | null;
+  patient_left_at: string | null;
+  call_seconds: number | null;
+  server_time: string;
+};
+
+/** Short-lived Zoom credentials: fetch right before opening the call; never store or log them. */
+export type ApiZoomCredentials = {
+  sdk_jwt: string;
+  meeting_number: string;
+  password: string;
+  user_name: string;
+  /** 1 = host (dietitian), 0 = attendee (patient) */
+  role: 0 | 1;
+  expires_at: string;
+  /** dietitian only: host token, keep in memory only */
+  zak?: string;
+  /** patient only: opens the call in the Zoom app / a browser */
+  join_url?: string;
+};
+
+export const getMeeting = (id: string) => api.get<{ meeting: ApiMeeting }>(`/appointments/${id}/meeting`);
+/** creates + starts the Zoom call, or rejoins it */
+export const startMeeting = (id: string) =>
+  api.post<{ meeting: ApiMeeting; zoom: ApiZoomCredentials }>(`/appointments/${id}/meeting/start`);
+/** ends the call for everyone and completes the consultation (safe to call twice) */
+export const endMeeting = (id: string, callSeconds?: number) =>
+  api.post<{ appointment: ApiAppointment }>(`/appointments/${id}/meeting/end`, callSeconds ? { call_seconds: callSeconds } : {});
+
 export const uploadAppointmentFile = (id: string, category: ApiFile['category'], file: UploadFile) =>
   api.upload<{ file: ApiFile }>(`/appointments/${id}/files`, form({ category }, file));
 export const deleteAppointmentFile = (id: string, fileId: string) =>
